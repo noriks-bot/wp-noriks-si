@@ -145,7 +145,7 @@ $upsell_variations = array();
 if ( $upsell_product && $upsell_product->is_type('variable') ) {
     foreach ( $upsell_product->get_available_variations() as $v ) {
         $size = noriks_extract_size_value( isset( $v['attributes'] ) ? $v['attributes'] : array() );
-        $upsell_variations[] = array( 'id' => $v['variation_id'], 'size' => $size );
+        $upsell_variations[] = array( 'id' => $v['variation_id'], 'size' => $size, 'oos' => empty( $v['is_in_stock'] ) );   // oos: razlicica brez zaloge (functions/razprodano.php)
     }
 }
 
@@ -741,8 +741,12 @@ body.woocommerce-order-received .woocommerce {
                             <div class="tyu1-card__select">
                                 <select class="variation-select" id="ty-variation-select">
                                     <?php if ( $upsell_variations ) : ?>
+                                        <?php /* 7. 12. 2026: razprodana velikost ostane vidna, a je ni mogoce izbrati (functions/razprodano.php) */ ?>
+                                        <?php $rv_moja = false; foreach ( $upsell_variations as $v ) { if ( ! empty( $v['oos'] ) && (string) $customer_size !== '' && strtolower( (string) $v['size'] ) === strtolower( (string) $customer_size ) ) { $rv_moja = true; } } ?>
+                                        <?php if ( $rv_moja ) : ?><option value="" selected data-rv-izberi="1">Izberite velikost</option><?php endif; ?>
                                         <?php foreach ( $upsell_variations as $v ) : ?>
-                                        <option value="<?php echo $v['id']; ?>" <?php selected( strtolower($v['size']), strtolower($customer_size) ); ?>>Črna, <?php echo esc_html( $v['size'] ); ?></option>
+                                        <?php $rv_o = ! empty( $v['oos'] ); $rv_n = 'Črna, ' . $v['size']; ?>
+                                        <option value="<?php echo $v['id']; ?>" <?php if ( ! $rv_o ) { selected( strtolower($v['size']), strtolower($customer_size) ); } ?><?php echo $rv_o ? ' disabled data-rv="1"' : ''; ?>><?php echo esc_html( $rv_o && function_exists( 'noriks_rv_napis' ) ? noriks_rv_napis( $rv_n ) : $rv_n ); ?></option>
                                         <?php endforeach; ?>
                                     <?php else : ?>
                                         <option value="">Črna, S</option>
@@ -753,6 +757,7 @@ body.woocommerce-order-received .woocommerce {
                                     <?php endif; ?>
                                 </select>
                             </div>
+                            <?php if ( ! empty( $rv_moja ) && function_exists( 'noriks_rv_sporocilo' ) ) : ?><div id="ty-rv-obv" style="margin:8px 0 0;font-size:13px;line-height:1.35;color:#b42318;"><?php echo esc_html( noriks_rv_sporocilo( strtoupper( (string) $customer_size ) ) ); ?></div><?php endif; ?>
                             <div class="tyu1-card__stock">🔥 Velja samo ob tem naročilu</div>
                         </div>
                     </div>
@@ -835,8 +840,13 @@ body.woocommerce-order-received .woocommerce {
                         <span class="tyu2-field__lab">Velikost:</span>
                         <select class="tyu2-select tyu2-size" data-dd="size">
                             <?php $c_pick = function_exists( 'noriks_ty2_pick_size' ) ? noriks_ty2_pick_size( $c['sizes'], $customer_size ) : $customer_size; ?>
+                            <?php $c_oos = isset( $c['oos'] ) ? (array) $c['oos'] : array(); $c_pick_oos = ( (string) $c_pick !== '' && in_array( (string) $c_pick, $c_oos, true ) ); if ( $c_pick_oos ) { $c_pick = ''; } ?>
+                            <?php if ( $c_pick_oos ) : /* kupceva velikost ni na zalogi: izbrati mora sam */ ?>
+                            <option value="">Izberite</option>
+                            <?php endif; ?>
                             <?php foreach ( $c['sizes'] as $sz ) : ?>
-                            <option value="<?php echo esc_attr( $sz ); ?>" <?php selected( $sz, $c_pick ); ?>><?php echo esc_html( $sz ); ?></option>
+                            <?php $c_rv = in_array( (string) $sz, $c_oos, true ); ?>
+                            <option value="<?php echo esc_attr( $sz ); ?>" <?php selected( $sz, $c_pick ); ?><?php echo $c_rv ? ' disabled data-rv="1"' : ''; ?>><?php echo esc_html( $c_rv && function_exists( 'noriks_rv_napis' ) ? noriks_rv_napis( $sz ) : $sz ); ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -1086,6 +1096,14 @@ body.woocommerce-order-received .woocommerce {
     if (addBtn) {
         addBtn.addEventListener('click', function() {
             if (addBtn.dataset.busy === '1') return;
+            // razprodana velikost (functions/razprodano.php): kupec najprej izbere drugo velikost
+            var rvSel = document.getElementById('ty-variation-select');
+            if (rvSel && rvSel.selectedOptions && rvSel.selectedOptions[0] && rvSel.selectedOptions[0].hasAttribute('data-rv-izberi')) {
+                var rvObv = document.getElementById('ty-rv-obv');
+                if (rvObv) { rvObv.style.fontWeight = '700'; }
+                rvSel.focus();
+                return;
+            }
             addBtn.dataset.busy = '1';
             addBtn.textContent = 'Dodajam …';
 
@@ -1185,7 +1203,14 @@ body.woocommerce-order-received .woocommerce {
                 var tx = document.createElement('span');
                 tx.textContent = opt.textContent;
                 it.appendChild(tx);
-                it.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); setCurrent(opt); close(); });
+                if (opt.disabled) {
+                    // razprodana velikost (functions/razprodano.php): vidna, a je ni mogoce izbrati
+                    it.setAttribute('aria-disabled', 'true');
+                    it.style.color = '#9aa0a6'; it.style.cursor = 'not-allowed';
+                    it.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); });
+                } else {
+                    it.addEventListener('click', function(e){ e.preventDefault(); e.stopPropagation(); setCurrent(opt); close(); });
+                }
                 list.appendChild(it);
             });
 
